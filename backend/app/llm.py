@@ -241,7 +241,7 @@ class LLMClient:
                 self._client = genai.Client(api_key=self.api_key)
                 self._gen_config = genai_types.GenerateContentConfig(
                     temperature=config.LLM_TEMPERATURE,
-                    max_output_tokens=1024,
+                    max_output_tokens=2048,
                 )
                 self._working_models = self._discover_models()
                 print_info(f"Gemini client initialised as PRIMARY LLM with {len(self._working_models)} available models.")
@@ -320,7 +320,7 @@ class LLMClient:
                             {"role": "user", "content": user},
                         ],
                         temperature=config.LLM_TEMPERATURE,
-                        max_tokens=256,
+                        max_tokens=512,
                         timeout=config.GROQ_TIMEOUT,
                     )
                     if response.choices and len(response.choices) > 0:
@@ -382,7 +382,7 @@ class LLMClient:
                 self._client = genai.Client(api_key=self.api_key)
                 self._gen_config = genai_types.GenerateContentConfig(
                     temperature=config.LLM_TEMPERATURE,
-                    max_output_tokens=1024,
+                    max_output_tokens=2048,
                 )
                 self._working_models = self._discover_models()
             except Exception as exc:
@@ -451,7 +451,7 @@ class LLMClient:
                         {"role": "user", "content": prompt},
                     ],
                     temperature=config.LLM_TEMPERATURE,
-                    max_tokens=1024,
+                    max_tokens=2048,
                     timeout=config.GROQ_TIMEOUT,
                 )
                 if response.choices and len(response.choices) > 0:

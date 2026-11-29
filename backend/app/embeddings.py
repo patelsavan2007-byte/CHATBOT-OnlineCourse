@@ -1,12 +1,32 @@
 from __future__ import annotations
 
-from typing import Any, List
+import threading
+from typing import Any, Dict, List
 
 from langchain_chroma import Chroma
 from langchain_core.embeddings import Embeddings
 
 from app.config import EMBEDDING_MODEL, FALLBACK_EMBEDDING_MODEL, VECTOR_DB_DIR
 from app.utils import logger, print_info, print_warning
+
+# Process-wide singleton cache for FastEmbed ONNX models so multiple
+# FastEmbeddings() / EmbeddingStore() instances (e.g. RAG + suggest_service)
+# never duplicate ~120 MB ONNX Runtime sessions in RAM.
+_MODEL_CACHE: Dict[str, Any] = {}
+_MODEL_CACHE_LOCK = threading.Lock()
+
+
+def _get_or_load_onnx_model(model_name: str) -> Any:
+    """Return a cached TextEmbedding instance for ``model_name`` (caller holds lock)."""
+    cached = _MODEL_CACHE.get(model_name)
+    if cached is not None:
+        return cached
+    from fastembed import TextEmbedding
+    print_info(f"Loading FastEmbed (ONNX) model: {model_name}")
+    logger.info("Loading FastEmbed (ONNX) model: %s", model_name)
+    loaded = TextEmbedding(model_name=model_name, threads=1)
+    _MODEL_CACHE[model_name] = loaded
+    return loaded
 
 
 class FastEmbeddings(Embeddings):
@@ -22,17 +42,18 @@ class FastEmbeddings(Embeddings):
 
     @property
     def model(self) -> Any:
-        if self._model is None:
-            from fastembed import TextEmbedding
-            print_info(f"Loading FastEmbed (ONNX) model: {self.model_name}")
-            logger.info("Loading FastEmbed (ONNX) model: %s", self.model_name)
+        if self._model is not None:
+            return self._model
+        with _MODEL_CACHE_LOCK:
+            if self._model is not None:
+                return self._model
             try:
-                self._model = TextEmbedding(model_name=self.model_name)
+                self._model = _get_or_load_onnx_model(self.model_name)
             except Exception as exc:
                 print_warning(f"FastEmbed model {self.model_name} failed to load ({exc}); falling back to {FALLBACK_EMBEDDING_MODEL}")
                 logger.warning("FastEmbed model %s failed to load (%s); falling back to %s", self.model_name, exc, FALLBACK_EMBEDDING_MODEL)
                 self.model_name = FALLBACK_EMBEDDING_MODEL
-                self._model = TextEmbedding(model_name=FALLBACK_EMBEDDING_MODEL)
+                self._model = _get_or_load_onnx_model(FALLBACK_EMBEDDING_MODEL)
         return self._model
 
     def embed_documents(self, texts: List[str]) -> List[List[float]]:

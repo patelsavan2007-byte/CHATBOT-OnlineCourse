@@ -19,6 +19,7 @@ import asyncio
 import json
 import os
 import re
+import threading
 import time
 from typing import Any, Dict, List, Optional, Set, Tuple
 
@@ -56,29 +57,45 @@ _GAP_CACHE_TTL = 600.0  # 10 minutes
 
 _BANK_DATA: Optional[List[Dict[str, Any]]] = None
 _BANK_EMBEDDINGS: Optional[np.ndarray] = None
+_BANK_LOCK = threading.Lock()
 _TOPIC_NAMES: Optional[List[str]] = None
 
 
 def _load_bank_and_embeddings() -> Tuple[List[Dict[str, Any]], Optional[np.ndarray]]:
-    """Load question bank and pre-embed candidates once."""
+    """Load question bank and pre-embed candidates once (thread-safe)."""
     global _BANK_DATA, _BANK_EMBEDDINGS
     if _BANK_DATA is not None:
         return _BANK_DATA, _BANK_EMBEDDINGS
 
-    from app.suggestions import _load_bank
-    _BANK_DATA = _load_bank() or []
+    with _BANK_LOCK:
+        if _BANK_DATA is not None:
+            return _BANK_DATA, _BANK_EMBEDDINGS
 
-    try:
-        from app.embeddings import FastEmbeddings
-        texts = [q.get("text", "") for q in _BANK_DATA]
-        if texts:
-            emb = FastEmbeddings()
-            vecs = np.array(emb.embed_documents(texts), dtype=np.float32)
-            norms = np.linalg.norm(vecs, axis=1, keepdims=True)
-            _BANK_EMBEDDINGS = vecs / np.maximum(norms, 1e-9)
-    except Exception as exc:
-        logger.warning("Could not pre-embed question bank: %s", exc)
-        _BANK_EMBEDDINGS = None
+        from app.suggestions import _load_bank
+        bank = _load_bank() or []
+
+        embeddings = None
+        try:
+            import gc
+            from app.embeddings import FastEmbeddings
+            texts = [q.get("text", "") for q in bank]
+            if texts:
+                emb = FastEmbeddings()
+                # Embed in small batches so ONNX Runtime does not allocate a
+                # large permanent tensor arena on 512 MB Render containers.
+                all_vecs: List[List[float]] = []
+                for idx in range(0, len(texts), 16):
+                    all_vecs.extend(emb.embed_documents(texts[idx : idx + 16]))
+                vecs = np.array(all_vecs, dtype=np.float32)
+                norms = np.linalg.norm(vecs, axis=1, keepdims=True)
+                embeddings = vecs / np.maximum(norms, 1e-9)
+                gc.collect()
+        except Exception as exc:
+            logger.warning("Could not pre-embed question bank: %s", exc)
+            embeddings = None
+
+        _BANK_EMBEDDINGS = embeddings
+        _BANK_DATA = bank
 
     return _BANK_DATA, _BANK_EMBEDDINGS
 
@@ -469,7 +486,13 @@ async def _gate_answerability(
         except Exception:
             return True
 
-    tasks = [asyncio.wait_for(asyncio.to_thread(_score_one, s), timeout=budget) for s in suggestions]
+    sem = asyncio.Semaphore(2)
+
+    async def _bounded_score(q: str) -> Any:
+        async with sem:
+            return await asyncio.wait_for(asyncio.to_thread(_score_one, q), timeout=budget)
+
+    tasks = [_bounded_score(s) for s in suggestions]
     outcomes = await asyncio.gather(*tasks, return_exceptions=True)
 
     passing = []
@@ -578,8 +601,10 @@ async def generate_suggestions(
     start_time = time.time()
     provider = "degraded"
 
-    # 3. Candidate Grounding
-    candidates, topics = get_candidate_grounding(clean_text, programme=programme, top_k=15)
+    # 3. Candidate Grounding (run off the async event loop)
+    candidates, topics = await asyncio.to_thread(
+        get_candidate_grounding, clean_text, programme, 15
+    )
     prompt = build_suggest_prompt(
         clean_text, candidates, topics, programme=programme, history=history
     )
@@ -615,7 +640,9 @@ async def generate_suggestions(
     # 6. Degraded mode fallback if generation returned 0 suggestions
     if not results:
         provider = "degraded"
-        results = get_degraded_suggestions(clean_text, programme=programme, limit=5)
+        results = await asyncio.to_thread(
+            get_degraded_suggestions, clean_text, programme, 5
+        )
 
     duration = time.time() - start_time
 
