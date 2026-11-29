@@ -8,6 +8,17 @@
 export const API_BASE = (import.meta.env.VITE_API_URL ?? "http://localhost:8000").replace(/\/+$/, "");
 
 // ---------------------------------------------------------------------------
+// Render warm-up: ping /health on load so the pod is awake before user requests
+// ---------------------------------------------------------------------------
+let _warmupDone = false;
+export function warmupServer() {
+  if (_warmupDone) return;
+  _warmupDone = true;
+  // Fire-and-forget — we don't block the UI on this
+  fetch(`${API_BASE}/health`, { method: "GET" }).catch(() => {});
+}
+
+// ---------------------------------------------------------------------------
 // Token management
 // ---------------------------------------------------------------------------
 
@@ -38,9 +49,10 @@ export function clearAuth() {
 /**
  * Make an authenticated API request.
  * Automatically attaches JWT token if available.
+ * Retries once on 429 (Cloudflare rate limit / Bot Fight Mode during cold start).
  * Throws on non-OK responses with parsed error detail.
  */
-export async function apiFetch(path, options = {}) {
+export async function apiFetch(path, options = {}, _retry = true) {
   const headers = {
     "Content-Type": "application/json",
     ...options.headers,
@@ -64,6 +76,12 @@ export async function apiFetch(path, options = {}) {
     error.isNetworkError = true;
     error.originalError = netErr;
     throw error;
+  }
+
+  // Cloudflare Bot Fight Mode / cold-start 429: wait and retry once
+  if (res.status === 429 && _retry) {
+    await new Promise((r) => setTimeout(r, 3000));
+    return apiFetch(path, options, false);
   }
 
   if (!res.ok) {
