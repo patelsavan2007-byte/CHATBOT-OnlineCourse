@@ -714,9 +714,16 @@ async def chat_message_stream(
         yield f"data: {json.dumps({'type': 'typing', 'status': 'searching', 'message': random.choice(status_msgs)})}\n\n"
 
         try:
-            outcome = await asyncio.to_thread(
-                _process_chat_turn, request.question, history, rag_chain, True
+            task = asyncio.create_task(
+                asyncio.to_thread(
+                    _process_chat_turn, request.question, history, rag_chain, True
+                )
             )
+            while not task.done():
+                done, _ = await asyncio.wait({task}, timeout=5.0)
+                if not done:
+                    yield ": keepalive\n\n"
+            outcome = task.result()
         except Exception as exc:
             logger.error("Streaming RAG chain failed: %s", exc)
             yield f"data: {json.dumps({'type': 'error', 'message': 'Failed to generate answer'})}\n\n"
