@@ -14,7 +14,7 @@ let _warmupDone = false;
 export function warmupServer() {
   if (_warmupDone) return;
   _warmupDone = true;
-  // Fire-and-forget — we don't block the UI on this
+  // Fire-and-forget - we don't block the UI on this
   fetch(`${API_BASE}/health`, { method: "GET" }).catch(() => {});
 }
 
