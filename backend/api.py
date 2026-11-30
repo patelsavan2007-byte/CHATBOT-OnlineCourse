@@ -264,7 +264,7 @@ async def chat(request: ChatRequest) -> ChatResponse:
     return ChatResponse(answer=answer_text)
 
 
-@app.get("/")
+@app.api_route("/", methods=["GET", "HEAD"])
 async def root():
     """Root endpoint welcoming users and pointing to docs."""
     return {
@@ -274,7 +274,7 @@ async def root():
     }
 
 
-@app.get("/health", response_model=HealthResponse)
+@app.api_route("/health", methods=["GET", "HEAD"], response_model=HealthResponse)
 async def health() -> HealthResponse:
     """Simple health check."""
     try:
