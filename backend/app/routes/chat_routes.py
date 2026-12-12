@@ -369,6 +369,8 @@ def _is_answer_insufficient(outcome: _TurnOutcome, answer_text: str) -> bool:
     insufficient_phrases = (
         "don't have that specific information",
         "dont have that specific information",
+        "do not have that information",
+        "please ask a question related",
         "don't have the exact details",
         "dont have the exact details",
         "not available in the official",

@@ -142,7 +142,7 @@ def scrape_to_staging() -> List[Path]:
 
 # ── merge ──────────────────────────────────────────────────────────────────────
 
-def merge_to_kb(staged_files: List[Path]) -> Dict[str, str]:
+def merge_to_kb(staged_files: List[Path], *, write: bool = True) -> Dict[str, str]:
     """
     Copy changed staged files into KB_DIR, skipping protected files.
     Returns dict of { kb_rel_path: "new" | "updated" | "skipped:protected"
@@ -194,7 +194,8 @@ def merge_to_kb(staged_files: List[Path]) -> Dict[str, str]:
             results[str(rel)] = "new"
 
         kb_target.parent.mkdir(parents=True, exist_ok=True)
-        kb_target.write_text(new_text, encoding="utf-8")
+        if write:
+            kb_target.write_text(new_text, encoding="utf-8")
 
     return results
 
@@ -268,17 +269,22 @@ def main() -> None:
         _print_report({}, None)
         return
 
-    # Step 2 – backup current KB before modifying
-    _rotate_backups()
+    # Step 2 – preview merge to decide if a backup snapshot is needed
+    preview = merge_to_kb(staged, write=False)
+    changed = [k for k, v in preview.items()
+               if v == "new" or v.startswith("updated")]
 
-    # Step 3 – merge staged files into KB
-    results = merge_to_kb(staged)
+    if changed:
+        # Snapshot the current KB only when files are actually going to change,
+        # so daily no-op runs do not churn timestamped backup folders.
+        _rotate_backups()
+        results = merge_to_kb(staged, write=True)
+    else:
+        results = preview
 
     # Cleanup staging dir
     shutil.rmtree(STAGE, ignore_errors=True)
 
-    changed = [k for k, v in results.items()
-               if v == "new" or v.startswith("updated")]
     _log("SYNC", f"{len(changed)} KB file(s) changed")
 
     # Step 4 – rebuild vector DB if anything changed

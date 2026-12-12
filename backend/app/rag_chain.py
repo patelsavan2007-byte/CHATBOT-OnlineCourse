@@ -6,7 +6,14 @@ from langchain_core.documents import Document
 from app import config
 from app.cache import get_cache
 from app.conflict import detect_conflicts_from_documents, format_conflict_notice, extract_numbers
-from app.llm import LLMClient, LLMStatus, NOT_FOUND_ANSWER, build_not_found_answer, strip_internal_references
+from app.llm import (
+    LLMClient,
+    LLMStatus,
+    NOT_FOUND_ANSWER,
+    NOT_FOUND_ANSWER_TEXT,
+    build_not_found_answer,
+    strip_internal_references,
+)
 from app.prompt import build_prompt
 from app.retriever import RAGRetriever
 from app.utils import logger
@@ -130,16 +137,12 @@ class RAGChain:
 
     @staticmethod
     def _fallback_answer(reason: str, question: str = "", plan: Optional[Any] = None) -> Tuple[str, str]:
-        """Return the safe not-found answer when no evidence was retrieved."""
-        from app.contacts import get_contact_line
-        topic = plan.topic if plan else ""
-        prog = plan.primary_program if plan else ""
-        contact_line = get_contact_line(topic=topic, programme=prog)
-        answer = (
-            "I don't have that information available right now.\n\n"
-            f"{contact_line}"
-        )
-        return answer, reason
+        """Return the safe not-found answer when no evidence was retrieved.
+
+        Staff/faculty contact numbers are deliberately omitted here. They are
+        only surfaced when the learner explicitly asks for contact details.
+        """
+        return NOT_FOUND_ANSWER_TEXT, reason
 
     def answer(
         self,
@@ -321,44 +324,27 @@ class RAGChain:
                         )
                     raw_trimmed = response_text.strip()
 
-        from app.contacts import get_contact_line
-        contact_line = get_contact_line(topic=plan.topic, programme=plan.primary_program)
         if "[[not_found]]" in raw_trimmed.lower() or raw_trimmed == "[[NOT_FOUND]]":
-            answer = (
-                "I don't have that specific information available right now.\n\n"
-                f"{contact_line}"
-            )
+            answer = NOT_FOUND_ANSWER_TEXT
             status = f"{status}|not_found_marker"
         elif "[[missing:" in raw_trimmed.lower():
-            m = re.search(r"\[\[MISSING:\s*(.*?)\]\]", response_text, re.IGNORECASE)
-            missing_desc = m.group(1).strip() if m else ""
             clean_body = re.sub(r"\[\[MISSING:.*?\]\]", "", response_text, flags=re.IGNORECASE).strip()
             if clean_body and len(clean_body) > 30:
-                # Don't append a note line — just use the clean body as-is
+                # Don't append a note line - just use the clean body as-is
                 answer = clean_body
             else:
-                missing_line = (
-                    f"I don't have the exact details on {missing_desc} right now."
-                    if missing_desc else "I don't have that specific information available right now."
-                )
-                answer = f"{missing_line}\n\n{contact_line}"
+                answer = NOT_FOUND_ANSWER_TEXT
             answer = strip_internal_references(answer)
             status = f"{status}|missing_marker"
         else:
             answer = strip_internal_references(response_text)
             if not answer:
-                answer = (
-                    "I don't have that specific information available right now.\n\n"
-                    f"{contact_line}"
-                )
+                answer = NOT_FOUND_ANSWER_TEXT
                 status = f"{status}|no_content_after_sanitize"
 
         answer = _sanitize_answer(answer)
         if not answer:
-            answer = (
-                "I don't have that specific information available right now.\n\n"
-                f"{contact_line}"
-            )
+            answer = NOT_FOUND_ANSWER_TEXT
             status = f"{status}|empty_after_sanitize"
 
         _status = status

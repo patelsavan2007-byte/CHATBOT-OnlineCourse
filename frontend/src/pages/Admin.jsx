@@ -478,6 +478,24 @@ export default function Admin() {
     }
   };
 
+  const handleOpenDoc = async (doc) => {
+    setViewingDoc(doc);
+    setViewingDocContent("");
+    setLoadingDocContent(true);
+    try {
+      const res = await apiFetch(
+        `/api/admin/kb/document-content?path=${encodeURIComponent(doc.rel_path)}`
+      );
+      setViewingDocContent(res.content || "_This document is empty._");
+    } catch (err) {
+      setViewingDocContent(
+        `_Unable to load document: ${err.message || "unknown error"}_`
+      );
+    } finally {
+      setLoadingDocContent(false);
+    }
+  };
+
   const handleDownloadMarkdown = (filename, mdContent) => {
     const blob = new Blob([mdContent], { type: "text/markdown;charset=utf-8" });
     const url = URL.createObjectURL(blob);
@@ -592,12 +610,34 @@ export default function Admin() {
     }
   };
 
-  const handleExportCsv = () => {
-    const params = new URLSearchParams();
-    if (gapProgrammeFilter) params.append("programme", gapProgrammeFilter);
-    if (gapTopicFilter) params.append("topic", gapTopicFilter);
-    const url = `${API_BASE}/api/admin/knowledge-gaps/csv?${params.toString()}`;
-    window.open(url, "_blank");
+  const handleExportCsv = async () => {
+    try {
+      const params = new URLSearchParams();
+      if (gapProgrammeFilter) params.append("programme", gapProgrammeFilter);
+      if (gapTopicFilter) params.append("topic", gapTopicFilter);
+      const query = params.toString();
+      const token = localStorage.getItem("auth_token");
+      const res = await fetch(
+        `${API_BASE}/api/admin/knowledge-gaps/csv${query ? `?${query}` : ""}`,
+        { headers: token ? { Authorization: `Bearer ${token}` } : {} }
+      );
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}));
+        throw new Error(errJson.detail || `Export failed (${res.status})`);
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "charusat_knowledge_gaps.csv";
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast("Knowledge gaps CSV exported", "success");
+    } catch (err) {
+      showToast(err.message || "Failed to export CSV", "danger");
+    }
   };
 
   // Handlers for Needs Attention: Bad Feedback
@@ -1241,9 +1281,18 @@ export default function Admin() {
                 <p style={{ color: "var(--text-2)" }}>
                   <strong>Index:</strong> {kbStatus?.index?.total_chunks ?? kbData?.total_chunks ?? 301} chunks, {kbStatus?.index?.total_documents ?? kbData?.total_documents ?? 23} documents
                 </p>
-                {!kbStatus?.automation?.configured && (
+                {!kbStatus?.automation?.configured ? (
                   <p className="text-[11px] font-mono" style={{ color: "var(--muted)" }}>
-                    GitHub sync not configured (local storage active)
+                    Daily auto-sync runs on GitHub Actions. Manual trigger disabled - add
+                    {" "}
+                    {kbStatus?.automation?.missing_env_vars?.length
+                      ? kbStatus.automation.missing_env_vars.join(", ")
+                      : "GITHUB_REPO, GITHUB_TOKEN"}
+                    {" "}to the backend environment to enable.
+                  </p>
+                ) : (
+                  <p className="text-[11px] font-mono" style={{ color: "var(--muted)" }}>
+                    GitHub Actions sync configured
                   </p>
                 )}
               </div>
@@ -1333,10 +1382,7 @@ export default function Admin() {
                         <td className="px-3 py-2.5 text-right space-x-2 whitespace-nowrap">
                           <button
                             type="button"
-                            onClick={() => {
-                              setViewingDoc(doc);
-                              setViewingDocContent(doc.markdown || `# ${doc.title}\n\nSource: ${doc.rel_path}`);
-                            }}
+                            onClick={() => handleOpenDoc(doc)}
                             className="rounded border px-2 py-1 text-xs font-medium transition cursor-pointer hover:border-[var(--border-focus)]"
                             style={{ background: "var(--surface)", borderColor: "var(--border)", color: "var(--text-2)" }}
                           >
@@ -1894,7 +1940,11 @@ export default function Admin() {
         cancelLabel="Close"
       >
         <div className="max-h-[60vh] overflow-y-auto p-2 rounded border" style={{ background: "var(--surface-2)", borderColor: "var(--border)" }}>
-          <RichText content={viewingDocContent} />
+          {loadingDocContent ? (
+            <p className="text-xs" style={{ color: "var(--muted)" }}>Loading document...</p>
+          ) : (
+            <RichText content={viewingDocContent} />
+          )}
         </div>
       </Dialog>
 

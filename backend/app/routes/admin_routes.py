@@ -124,6 +124,13 @@ class UpdateGapRequest(BaseModel):
     note: Optional[str] = Field(None, max_length=1000)
 
 
+class BulkResolveRequest(BaseModel):
+    only_answerable: bool = Field(
+        False,
+        description="When true, only gaps that now retrieve enough evidence are resolved.",
+    )
+
+
 class UpdateFeedbackRequest(BaseModel):
     review_status: str = Field(..., description="open, reviewed, or resolved")
     note: Optional[str] = Field(None, max_length=1000)
@@ -367,6 +374,9 @@ async def admin_knowledge_gaps(
                 "last_seen": ts_str,
                 "resolved_at": doc.get("resolved_at"),
                 "resolved_by": doc.get("resolved_by"),
+                "retest_status": doc.get("retest_status"),
+                "retest_score": doc.get("retest_score"),
+                "retested_at": doc.get("retested_at"),
             }
         grouped[norm]["count"] += 1
 
@@ -493,6 +503,156 @@ async def export_knowledge_gaps_csv(
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": "attachment; filename=charusat_knowledge_gaps.csv"},
     )
+
+
+def _retest_open_gaps(db: Any, limit: int = 30) -> List[Dict[str, Any]]:
+    """Re-run retrieval for grouped open knowledge gaps and record the result."""
+    from app import config
+    from app.conversation import analyze_turn
+    from app.embeddings import EmbeddingStore
+    from app.retriever import RAGRetriever
+
+    vector_store = EmbeddingStore().load_vector_store()
+    if vector_store is None:
+        raise HTTPException(status_code=503, detail="Vector store is not available")
+
+    retriever = RAGRetriever(vector_store)
+    cursor = (
+        db.chat_events.find(
+            {"is_gap": True, "review_status": {"$nin": ["resolved", "ignored"]}}
+        )
+        .sort("timestamp", -1)
+        .limit(1000)
+    )
+
+    grouped: Dict[str, Dict[str, Any]] = {}
+    for doc in cursor:
+        raw_q = (doc.get("question") or "").strip()
+        if not raw_q:
+            continue
+        norm = normalize_question(raw_q) or raw_q.lower()
+        group = grouped.setdefault(norm, {"question": raw_q, "ids": []})
+        group["ids"].append(doc["_id"])
+
+    results: List[Dict[str, Any]] = []
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    for norm, group in list(grouped.items())[:limit]:
+        question = group["question"]
+        try:
+            plan = analyze_turn(question, history=[])
+            standalone = getattr(plan, "standalone_question", question) or question
+            chunks = retriever.retrieve(standalone, plan=plan)
+        except Exception as exc:
+            logger.warning("Retest retrieval failed for %r: %s", question, exc)
+            chunks = []
+
+        max_score = 0.0
+        for _doc, score in chunks or []:
+            max_score = max(max_score, float(score))
+
+        answerable = max_score >= config.MIN_RELEVANCE_SCORE
+        status_label = "Probably answerable now" if answerable else "Still unanswered"
+
+        db.chat_events.update_many(
+            {"_id": {"$in": group["ids"]}},
+            {
+                "$set": {
+                    "retest_status": status_label,
+                    "retest_score": round(max_score, 3),
+                    "retested_at": now_iso,
+                }
+            },
+        )
+        results.append(
+            {
+                "normalized_question": norm,
+                "question": question,
+                "ids": [str(i) for i in group["ids"]],
+                "score": round(max_score, 3),
+                "answerable": answerable,
+                "status": status_label,
+            }
+        )
+
+    return results
+
+
+@router.post("/knowledge-gaps/retest")
+async def retest_knowledge_gaps(user: Dict[str, Any] = Depends(require_admin)):
+    """Re-test all open knowledge gaps against the current vector index."""
+    db = get_db()
+    if db is None:
+        raise HTTPException(status_code=503, detail="Database unavailable")
+
+    results = _retest_open_gaps(db)
+    answerable_now = sum(1 for r in results if r["answerable"])
+    log_audit_event(
+        db,
+        user,
+        "retest_knowledge_gaps",
+        "knowledge_gap",
+        None,
+        {"retested": len(results), "answerable_now": answerable_now},
+    )
+    return {
+        "status": "success",
+        "retested": len(results),
+        "answerable_now": answerable_now,
+        "results": results,
+    }
+
+
+@router.post("/knowledge-gaps/bulk-resolve")
+async def bulk_resolve_knowledge_gaps(
+    req: BulkResolveRequest,
+    user: Dict[str, Any] = Depends(require_admin),
+):
+    """Resolve open knowledge gaps, optionally only those now answerable."""
+    db = get_db()
+    if db is None:
+        raise HTTPException(status_code=503, detail="Database unavailable")
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    target_ids: List[ObjectId] = []
+
+    if req.only_answerable:
+        results = _retest_open_gaps(db)
+        for result in results:
+            if result["answerable"]:
+                for raw_id in result["ids"]:
+                    try:
+                        target_ids.append(ObjectId(raw_id))
+                    except Exception:
+                        continue
+    else:
+        cursor = db.chat_events.find(
+            {"is_gap": True, "review_status": {"$nin": ["resolved", "ignored"]}},
+            {"_id": 1},
+        ).limit(1000)
+        target_ids = [doc["_id"] for doc in cursor]
+
+    if target_ids:
+        db.chat_events.update_many(
+            {"_id": {"$in": target_ids}},
+            {
+                "$set": {
+                    "review_status": "resolved",
+                    "resolved_at": now_iso,
+                    "resolved_by": user.get("email"),
+                }
+            },
+        )
+
+    log_audit_event(
+        db,
+        user,
+        "bulk_resolve_knowledge_gaps",
+        "knowledge_gap",
+        None,
+        {"resolved_count": len(target_ids), "only_answerable": req.only_answerable},
+    )
+    return {"status": "success", "resolved_count": len(target_ids)}
 
 
 # ---------------------------------------------------------------------------
@@ -1486,6 +1646,45 @@ async def kb_delete_document(
     db = get_db()
     log_audit_event(db, user, "kb_delete", "document", clean_slug, {"slug": clean_slug})
     return {"status": "success", "message": f"Document '{clean_slug}' deleted successfully"}
+
+
+@router.get("/kb/document-content")
+async def kb_document_content(
+    path: str = Query(..., description="Knowledge base relative path, e.g. uploads/faq.md"),
+    user: Dict[str, Any] = Depends(require_admin),
+):
+    """Return the raw Markdown content of a knowledge base document for review."""
+    from app import config
+
+    kb_root = config.KNOWLEDGE_BASE_DIR.resolve()
+    rel = str(path or "").replace("\\", "/").lstrip("/")
+    target = (kb_root / rel).resolve()
+
+    try:
+        rel_parts = target.relative_to(kb_root).parts
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Path is outside the knowledge base")
+
+    if target.suffix.lower() not in (".md", ".txt"):
+        raise HTTPException(status_code=400, detail="Only Markdown or text documents can be viewed")
+
+    if any(part.startswith(".") or part in ("_backup", "superseded", "__pycache__") for part in rel_parts):
+        raise HTTPException(status_code=400, detail="This document path is not accessible")
+
+    if not target.exists() or not target.is_file():
+        raise HTTPException(status_code=404, detail="Document not found")
+
+    try:
+        content = target.read_text(encoding="utf-8", errors="replace")
+    except Exception as exc:
+        logger.warning("Failed to read knowledge base document %s: %s", target, exc)
+        raise HTTPException(status_code=500, detail="Unable to read document")
+
+    return {
+        "path": target.relative_to(kb_root).as_posix(),
+        "title": target.stem,
+        "content": content,
+    }
 
 
 @router.post("/kb/faq")

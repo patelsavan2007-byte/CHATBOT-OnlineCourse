@@ -16,7 +16,9 @@ import { getAuthToken, clearAuth } from "../services/api.js";
 const AuthContext = createContext(null);
 
 const GUEST_LIMIT_KEY = "charusat_guest_count";
-const GUEST_LIMIT = parseInt(import.meta.env.VITE_GUEST_MESSAGE_LIMIT || "4", 10);
+const CONFIGURED_GUEST_LIMIT = parseInt(import.meta.env.VITE_GUEST_MESSAGE_LIMIT || "10", 10);
+// Free guests get at least 10 questions; a larger value may be configured.
+const GUEST_LIMIT = Number.isFinite(CONFIGURED_GUEST_LIMIT) && CONFIGURED_GUEST_LIMIT >= 10 ? CONFIGURED_GUEST_LIMIT : 10;
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);

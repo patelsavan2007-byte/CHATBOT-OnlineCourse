@@ -229,8 +229,10 @@ def generate_suggestions(
         "[[not_found]]" in ans_lower
         or "[[missing:" in ans_lower
         or "i don't have that" in ans_lower
+        or "i do not have that" in ans_lower
         or "i don't have the exact" in ans_lower
         or "i don't have that specific" in ans_lower
+        or "please ask a question related" in ans_lower
         or "i couldn't find" in ans_lower
         or "i wasn't able to confirm" in ans_lower
         or "not available right now" in ans_lower

@@ -274,7 +274,7 @@ export function useChat() {
             sessionStorage.setItem(GUEST_MESSAGES_KEY, JSON.stringify(updated));
           } catch {/* ignore */}
           guestMessagesRef.current = updated;
-          if (getGuestMessageCount() + 1 >= guestLimit) {
+          if (getGuestMessageCount() >= guestLimit) {
             setTimeout(() => setShowGuestLimit(true), 1500);
           }
         } else if (response.conversation_id && !activeConversationId) {

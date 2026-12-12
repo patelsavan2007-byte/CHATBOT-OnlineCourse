@@ -80,12 +80,10 @@ def _has_course_context(q: str) -> bool:
 
 # Pool of at least 6 varied conversational templates
 _DEFAULT_TEMPLATES = [
-    "Hello! I am the CCOE CHARUSAT Assistant. How can I assist you today with our online BCA, BBA, MBA, or MCA programmes?",
-    "Hi there! I am here to help you with admissions, curriculum, fees, and guidelines for CHARUSAT's online degree programmes. What would you like to know?",
-    "Greetings! Feel free to ask any questions about CHARUSAT's online programmes (BBA, BCA, MBA, MCA) or admission details.",
-    "Welcome! I can assist you with details regarding our online degrees, syllabus, examination policies, and admissions. How may I assist you?",
-    "Hello! Please let me know what questions you have about CHARUSAT Online degree programmes.",
-    "Hi! I am here to assist with any questions about CHARUSAT's online undergraduate and postgraduate degree programmes. What would you like to explore today?",
+    "I do not have information about that right now. Please ask a question related to CHARUSAT online programmes (BCA, BBA, MBA, MCA) - admissions, fees, eligibility, syllabus, exams, or policies.",
+    "I currently do not have information on that. I can help with CHARUSAT online degree programmes, so please ask a related question about admissions, fees, eligibility, syllabus, or exams.",
+    "That topic is outside my knowledge right now. You can ask a related question about CHARUSAT's online BCA, BBA, MBA, or MCA programmes and I will help.",
+    "I do not have details on that. Please ask me something related to CHARUSAT online programmes - admissions, fees, curriculum, examinations, or policies.",
 ]
 
 _GREETING_TEMPLATES = [
@@ -118,8 +116,8 @@ _RUDE_TEMPLATES = [
 ]
 
 _OFFTOPIC_TEMPLATES = [
-    "I am designed specifically to assist with CHARUSAT Online degree programmes (BCA, BBA, MBA, MCA). I cannot help with external topics, but please feel free to ask about our courses!",
-    "My focus is limited to CHARUSAT's online degree courses, admissions, and academic procedures. How can I help you regarding our online programmes?",
+    "I do not have information about that. I can only help with CHARUSAT online degree programmes (BCA, BBA, MBA, MCA), so please ask a related question about admissions, fees, eligibility, syllabus, exams, or policies.",
+    "I currently do not have information on that topic. Please ask a related question about CHARUSAT's online programmes and I will do my best to help.",
 ]
 
 _NON_ENGLISH_TEMPLATES = [
@@ -135,7 +133,7 @@ Your persona and rules:
 - State clearly what you can help with: CHARUSAT online programmes, admissions, curriculum, and academic procedures.
 - If the user greets you, thank you, or asks who you are, introduce yourself warmly and invite questions about the online programmes.
 - If the user is rude or frustrated, remain calm, polite, and brief, and offer assistance.
-- If the user asks off-topic things (jokes, weather, sports, programming code), politely state in one sentence that your scope is CHARUSAT online degree programmes.
+- If the user asks off-topic things (jokes, weather, sports, programming code), say in one sentence that you do not have information about it and that your scope is CHARUSAT online degree programmes, then invite a related question.
 - If the user writes in any language other than English, reply in English stating that you can assist in English.
 - Do NOT provide contact phone numbers or email addresses in small talk."""
 

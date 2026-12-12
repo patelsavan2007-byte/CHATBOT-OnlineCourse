@@ -43,6 +43,17 @@ from app.utils import logger, print_info, print_warning
 
 NOT_FOUND_ANSWER = "[[NOT_FOUND]]"
 
+# Learner-facing message used whenever the knowledge base does not contain the
+# requested fact. It intentionally does NOT include staff/faculty phone numbers
+# or emails; contact details are only shown when the user explicitly asks for
+# contact information.
+NOT_FOUND_ANSWER_TEXT = (
+    "I do not have that information right now.\n\n"
+    "Please ask a question related to CHARUSAT online programmes "
+    "(BCA, BBA, MBA, MCA) - admissions, fees, eligibility, syllabus, exams, "
+    "or policies - and I will help."
+)
+
 
 def get_available_knowledge_sources() -> List[str]:
     """Return the currently available knowledge-base files, relative to the knowledge base root."""
@@ -63,14 +74,13 @@ def get_available_knowledge_sources() -> List[str]:
 
 
 def build_not_found_answer(topic: str = "", programme: str = "") -> str:
-    """Return clean not-found message with officially routed department contact."""
-    from app.contacts import get_contact_line
+    """Return the clean not-found message.
 
-    contact_line = get_contact_line(topic=topic, programme=programme)
-    return (
-        "I don't have that specific information available right now.\n\n"
-        f"{contact_line}"
-    )
+    ``topic`` and ``programme`` are kept for backward compatibility but are not
+    used to surface staff contact numbers. Contact details are only shared when
+    a learner explicitly asks for them.
+    """
+    return NOT_FOUND_ANSWER_TEXT
 
 
 _INTERNAL_REF_RE = re.compile(

@@ -42,7 +42,7 @@ services:
       - key: DEV_AUTO_LOGIN
         value: "false"
       - key: GUEST_MESSAGE_LIMIT
-        value: "4"
+        value: "10"
       - key: ALLOWED_ORIGINS
         sync: false
       - key: GOOGLE_CLIENT_ID
@@ -52,7 +52,7 @@ services:
       - key: PYTHON_VERSION
         value: "3.11.9"
       - key: GITHUB_REPO
-        sync: false
+        value: "patelsavan2007-byte/CHATBOT-OnlineCourse"
       - key: GITHUB_BRANCH
         value: "main"
       - key: GITHUB_TOKEN
